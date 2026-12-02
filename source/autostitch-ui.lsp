@@ -89,7 +89,7 @@
 
 (defun ast:ui-native-refresh (/ active astui:*busy*)
   ;; Native edit notifications must never open or transfer the shared palette.
-  (if (and (equal 9 (vl-bb-ref 'ASTUI-PALETTE-VERSION))
+  (if (and (equal 11 (vl-bb-ref 'ASTUI-PALETTE-VERSION))
            (equal (vl-bb-ref 'ASTUI-PALETTE-OWNER) (ast:ui-document-key))
            (equal astui:*document* (vla-get-ActiveDocument (vlax-get-acad-object)))
            (member 'dcl-Form-IsActive (atoms-family 0)))
@@ -180,7 +180,7 @@
       (if (< (abs residual) 0.005) (setq residual 0.0))
       (strcat "Total residual: " (if (> residual 0.0) "+" "")
         (ast:cad-spacing-label residual) " mm"))
-    (strcat "Total residual: unavailable\n" (ast:cad-get 'error result))))
+    "Total residual: unavailable"))
 
 (defun ast:ui-fill (/ labels index attachment total start finish closed control matching copy source face)
   (setq astui:*busy* T labels nil index 0)
@@ -208,10 +208,11 @@
   (ast:ui-put "End" "Enabled" (if (and astui:*guide* (not closed)) T nil))
   (foreach control '("Add" "Generate" "Pitch" "Reverse" "Connect")
     (ast:ui-put control "Enabled" (if astui:*guide* T nil)))
-  (if (member (vl-bb-ref 'ASTUI-PALETTE-VERSION) '(3 4 5 6 7 8 9))
+  (if (member (vl-bb-ref 'ASTUI-PALETTE-VERSION) '(3 4 5 6 7 8 9 10 11))
     (ast:ui-put "GuideLayer" "Enabled" (if astui:*guide* T nil)))
-  (if (equal 9 (vl-bb-ref 'ASTUI-PALETTE-VERSION))
+  (if (equal 11 (vl-bb-ref 'ASTUI-PALETTE-VERSION))
     (progn
+      (ast:ui-put "RemoveGuide" "Enabled" (if astui:*guide* T nil))
       (ast:ui-put "RemoveStitches" "Enabled" (if (and astui:*guide*
         (ast:cad-removable-outputs astui:*state*)) T nil))
       (ast:ui-put "RemoveStitches" "Caption" (if (> (length (cdr (assoc 'members astui:*state*))) 1)
@@ -239,13 +240,20 @@
   (dcl-ComboBox-SetCurSel "AUTOSTITCH" "Palette" "Face" (if (equal face -1) 1 0))
   (ast:ui-put "Face" "Enabled" (if astui:*guide* T nil))
   ;; Native callbacks can refresh the previous palette before ui-open upgrades it.
-  (if (member (vl-bb-ref 'ASTUI-PALETTE-VERSION) '(2 3 4 5 6 7 8 9))
+  (if (member (vl-bb-ref 'ASTUI-PALETTE-VERSION) '(2 3 4 5 6 7 8 9 10 11))
     (progn
       (dcl-ComboBox-Clear "AUTOSTITCH" "Palette" "Stitch")
       (dcl-ComboBox-AddList "AUTOSTITCH" "Palette" "Stitch" '("Obverse" "Reverse"))
       (dcl-ComboBox-SetCurSel "AUTOSTITCH" "Palette" "Stitch"
         (if (= -1 (ast:g-get 'stitch-hand astui:*settings* 1)) 1 0))
       (ast:ui-put "Stitch" "Enabled" (and astui:*guide* (not copy)))))
+  (if (equal 11 (vl-bb-ref 'ASTUI-PALETTE-VERSION))
+    (progn
+      (dcl-ComboBox-Clear "AUTOSTITCH" "Palette" "Hole")
+      (dcl-ComboBox-AddList "AUTOSTITCH" "Palette" "Hole" '("French" "Round"))
+      (dcl-ComboBox-SetCurSel "AUTOSTITCH" "Palette" "Hole"
+        (if (eq 'round (ast:cad-get 'hole-style astui:*settings*)) 1 0))
+      (ast:ui-put "Hole" "Enabled" (and astui:*guide* (not copy)))))
   (ast:ui-put "Match" "Caption" (if copy "Select source" "Match guide"))
   (ast:ui-put "Match" "Enabled" (and astui:*guide* (or (not copy) (and source (entget source)))))
   (ast:ui-put "Unmatch" "Enabled" (if (or copy (ast:cad-get 'repairable matching)) T nil))
@@ -439,6 +447,20 @@
             (progn (ast:ui-adopt (ast:cad-read astui:*guide*))
               (ast:ui-put "Pitch" "Text" draft)
               (ast:ui-status "Stitch lean changed. Generate stitches to apply it."))
+            (ast:ui-fill)))))))
+  (princ))
+
+(defun c:ASTUIHOLE (index text)
+  (if (not astui:*busy*)
+    (ast:ui-run '(lambda (/ result draft)
+      (if (ast:ui-ready)
+        (progn
+          (setq draft (dcl-Control-GetProperty "AUTOSTITCH" "Palette" "Pitch" "Text")
+                result (ast:cad-set-hole astui:*guide* (if (= index 1) 'round 'french)))
+          (if (ast:ui-result result)
+            (progn (ast:ui-adopt (ast:cad-read astui:*guide*))
+              (ast:ui-put "Pitch" "Text" draft)
+              (ast:ui-status "Stitch hole changed. Generate stitches to apply it."))
             (ast:ui-fill)))))))
   (princ))
 
@@ -641,6 +663,17 @@
             (ast:ui-put "Pitch" "Text" draft)
             (ast:ui-status "Stitches removed. Guides and connections kept. Generate stitches to recreate them."))))))))
 
+(defun c:ASTUIREMOVEGUIDE ()
+  (ast:ui-run '(lambda (/ result)
+    (if (ast:ui-ready)
+      (progn
+        (setq result (ast:cad-remove-guide astui:*guide*))
+        (if (ast:ui-result result)
+          (progn
+            (ast:ui-clear)
+            (ast:ui-fill)
+            (ast:ui-status "Guide removed. Original geometry kept. Undo restores the guide and stitches."))))))))
+
 (defun ast:ui-generate (/ pitch settings result state)
   (if (and (ast:ui-ready) (setq pitch (ast:ui-pitch)))
     (progn
@@ -682,7 +715,7 @@
   (if path
     (progn
       (setq loaded (vl-catch-all-apply 'dcl-Project-Load
-        (list path (not (equal 9 (vl-bb-ref 'ASTUI-PALETTE-VERSION))) "AUTOSTITCH")))
+        (list path (not (equal 11 (vl-bb-ref 'ASTUI-PALETTE-VERSION))) "AUTOSTITCH")))
       (if (or (vl-catch-all-error-p loaded) (not loaded))
         (progn
           (setq loaded nil)
@@ -690,7 +723,7 @@
     (princ "\nAutostitch: AUTOSTITCH.odcl is missing beside AUTOSTITCH.lsp."))
   (if loaded
     (progn
-      (vl-bb-set 'ASTUI-PALETTE-VERSION 9)
+      (vl-bb-set 'ASTUI-PALETTE-VERSION 11)
       (setq document (vla-get-ActiveDocument (vlax-get-acad-object)))
       (if (not (equal astui:*document* document))
         (setq astui:*guide* nil ast:*unit-factor* nil))

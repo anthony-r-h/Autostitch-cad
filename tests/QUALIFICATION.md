@@ -2,6 +2,14 @@
 
 Dependencies: [runtime](../docs/LIMITS.md#dependencies). Native tests write only to disposable drawings under `output/native`.
 
+## Matched guides in separate blocks: 2026-11-25
+
+- Native `-BLOCK` reproduction confirmed that the replacement guide retained its partner reference while the partner still referenced the erased original. The event bridge now uses native clone mappings to redirect references for erased originals during `BLOCK`/`-BLOCK`; ordinary copies are excluded.
+- Native event checks passed 84 assertions, including reciprocal links and stable IDs through separate source/target block creation, Undo/Redo, normal generation in each definition and partial-copy independence. Report: `output/native/events-c548fc2e01.txt`. Two save/reopen assertions initially selected the deliberately independent copy; correcting the fixture lookup made both pass in `output/native/block-reopen-final.txt`. The earlier complete event run passed in `output/native/events-32cffef889.txt`.
+- All 24 plugin suites passed 1646 assertions after the fix. Report: `output/native/suites-12983cc49a.txt`. Catalog validation passed with 730 stable IDs; the event bridge compiled as version 1.4.0.0 and the distributed DLL was replaced.
+- Tests used a disposable drawing, standalone matched lines, nonzero block base points and the native command-line block operation. Block-editor workflows, nested palette picking, exploding blocks and recovery of already-lost links are not qualified by these checks. The user's working drawing was not modified or saved.
+- Earlier test runs exposed missing test delimiters, an extra command newline and the fixture lookup above; each was corrected. BricsCAD retained its old loaded assembly, so native tests used the final event source under a distinct test assembly name. Restart BricsCAD to load the distributed DLL normally.
+
 ## Automatic fitting within Start/End: 2026-11-16
 
 - All 23 native suites passed 2,146 checks. Report: `output/native/automatic-fitting-20261116-suites.txt`. Catalog validation passed with 694 stable IDs.

@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
+using System.Text.RegularExpressions;
 using Bricscad.ApplicationServices;
 using Teigha.DatabaseServices;
 using Teigha.Runtime;
 
 [assembly: ExtensionApplication(typeof(Autostitch.EditEvents))]
 [assembly: CommandClass(typeof(Autostitch.EditEvents))]
-[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
 
 namespace Autostitch
 {
@@ -19,6 +21,8 @@ namespace Autostitch
             public readonly HashSet<ObjectId> Changed = new HashSet<ObjectId>();
             public int Depth;
             public bool Tracking;
+            public bool BlockConversion;
+            public readonly Dictionary<ObjectId, ObjectId> Clones = new Dictionary<ObjectId, ObjectId>();
         }
         private static readonly Dictionary<Document, EditState> Enabled = new Dictionary<Document, EditState>();
         private static readonly HashSet<string> History = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -38,7 +42,7 @@ namespace Autostitch
             foreach (Document document in new List<Document>(Enabled.Keys)) Detach(document);
         }
 
-        [CommandMethod("ASTENABLEEVENTSV2", CommandFlags.NoUndoMarker | CommandFlags.NoHistory)]
+        [CommandMethod("ASTENABLEEVENTSV3", CommandFlags.NoUndoMarker | CommandFlags.NoHistory)]
         public static void Enable()
         {
             Document document = Application.DocumentManager.MdiActiveDocument;
@@ -47,7 +51,7 @@ namespace Autostitch
             // previous bridge from this document before enabling the new one.
             foreach (System.Reflection.Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
             {
-                if (assembly == typeof(EditEvents).Assembly || assembly.GetName().Name != "Autostitch.Events") continue;
+                if (assembly == typeof(EditEvents).Assembly) continue;
                 Type legacy = assembly.GetType(typeof(EditEvents).FullName, false);
                 if (legacy == null) continue;
                 System.Reflection.MethodInfo detach = legacy.GetMethod("Detach",
@@ -64,6 +68,7 @@ namespace Autostitch
                 document.Database.ObjectModified += Modified;
                 document.Database.ObjectAppended += Modified;
                 document.Database.ObjectErased += Erased;
+                document.Database.BeginDeepCloneTranslation += Cloning;
             }
             // Native commands are available in drawings opened before NETLOAD;
             // V22's managed LispFunction bindings are not reliably available there.
@@ -87,6 +92,7 @@ namespace Autostitch
             document.Database.ObjectModified -= Modified;
             document.Database.ObjectAppended -= Modified;
             document.Database.ObjectErased -= Erased;
+            document.Database.BeginDeepCloneTranslation -= Cloning;
         }
 
         private static void Starting(object sender, CommandEventArgs arguments)
@@ -95,12 +101,26 @@ namespace Autostitch
             if (syncing || !Enabled.TryGetValue((Document)sender, out state)) return;
             if (state.Depth++ != 0) return;
             state.Changed.Clear();
+            state.Clones.Clear();
             string name = arguments.GlobalCommandName;
+            state.BlockConversion = name.Equals("BLOCK", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("-BLOCK", StringComparison.OrdinalIgnoreCase);
             // Palette actions already update helpers in their own transactions.
             // All other commands are filtered by the objects they actually change.
             state.Tracking = !History.Contains(name) && !name.StartsWith("ASTUI", StringComparison.OrdinalIgnoreCase) &&
                 !name.Equals("AUTOSTITCH", StringComparison.OrdinalIgnoreCase) &&
-                !name.Equals("ASTENABLEEVENTSV2", StringComparison.OrdinalIgnoreCase);
+                !name.Equals("ASTENABLEEVENTSV3", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void Cloning(object sender, IdMappingEventArgs arguments)
+        {
+            Document document = Application.DocumentManager.MdiActiveDocument;
+            EditState state;
+            if (syncing || document == null || (Database)sender != document.Database ||
+                !Enabled.TryGetValue(document, out state) || !state.BlockConversion || !state.Tracking) return;
+            foreach (IdPair pair in arguments.IdMapping)
+                if (pair.IsCloned && !pair.Key.IsNull && !pair.Value.IsNull)
+                    state.Clones[pair.Key] = pair.Value;
         }
 
         private static void Modified(object sender, ObjectEventArgs arguments) { Changed(arguments.DBObject); }
@@ -177,6 +197,72 @@ namespace Autostitch
             return "(" + string.Join(" ", handles.ToArray()) + ")";
         }
 
+        private static void PreserveBlockLinks(Transaction transaction, Dictionary<ObjectId, ObjectId> clones,
+            HashSet<ObjectId> changed)
+        {
+            Dictionary<ObjectId, ObjectId> replacements = new Dictionary<ObjectId, ObjectId>();
+            Dictionary<string, string> handles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<ObjectId, ObjectId> pair in clones)
+            {
+                Entity original = Read(transaction, pair.Key) as Entity;
+                Entity replacement = Read(transaction, pair.Value) as Entity;
+                // Retained originals represent copies, not moves into a definition.
+                if (original == null || !original.IsErased || replacement == null || replacement.IsErased) continue;
+                replacements.Add(pair.Key, pair.Value);
+                handles.Add(pair.Key.Handle.ToString(), pair.Value.Handle.ToString());
+            }
+            if (replacements.Count == 0) return;
+            HashSet<ObjectId> affected = new HashSet<ObjectId>();
+            HashSet<ObjectId> visited = new HashSet<ObjectId>();
+            foreach (ObjectId original in replacements.Keys) Related(transaction, original, visited, affected);
+            foreach (ObjectId original in affected)
+            {
+                ObjectId destination;
+                if (!replacements.TryGetValue(original, out destination)) destination = original;
+                Entity source = Read(transaction, original) as Entity;
+                Entity target = Read(transaction, destination) as Entity;
+                if (target == null || target.IsErased) continue;
+                DBDictionary sourceDictionary = Read(transaction, source.ExtensionDictionary) as DBDictionary;
+                DBDictionary targetDictionary = Read(transaction, target.ExtensionDictionary) as DBDictionary;
+                foreach (string key in new[] { "AUTOSTITCH_V1", "AUTOSTITCH_UI_V1", "AUTOSTITCH_MATCH_V1" })
+                {
+                    if (!sourceDictionary.Contains(key)) continue;
+                    if (targetDictionary == null || !targetDictionary.Contains(key))
+                        throw new InvalidOperationException("Block conversion did not preserve the guide settings. Undo the block creation and try again.");
+                    Xrecord sourceRecord = (Xrecord)Read(transaction, sourceDictionary.GetAt(key));
+                    Xrecord targetRecord = (Xrecord)Read(transaction, targetDictionary.GetAt(key));
+                    using (ResultBuffer data = sourceRecord.Data)
+                    {
+                        if (data == null) continue;
+                        List<TypedValue> values = new List<TypedValue>();
+                        StringBuilder text = new StringBuilder();
+                        foreach (TypedValue value in data)
+                        {
+                            if (value.TypeCode == 1) { text.Append((string)value.Value); continue; }
+                            ObjectId mapped;
+                            if (value.TypeCode >= 331 && value.TypeCode <= 335 && value.Value is ObjectId &&
+                                replacements.TryGetValue((ObjectId)value.Value, out mapped))
+                                values.Add(new TypedValue(value.TypeCode, mapped));
+                            else values.Add(value);
+                        }
+                        // These scalar identities are deliberately not translated by DWG cloning.
+                        string updated = Regex.Replace(text.ToString(),
+                            @"\((IDENTITY|STITCH-OWNER|OUTPUT-IDENTITY) \. ""([0-9A-F]+)""\)",
+                            delegate(Match match) {
+                                string handle;
+                                return handles.TryGetValue(match.Groups[2].Value, out handle)
+                                    ? "(" + match.Groups[1].Value + " . \"" + handle + "\")" : match.Value;
+                            });
+                        for (int offset = 0; offset < updated.Length; offset += 240)
+                            values.Add(new TypedValue(1, updated.Substring(offset, Math.Min(240, updated.Length - offset))));
+                        targetRecord.UpgradeOpen();
+                        using (ResultBuffer rewritten = new ResultBuffer(values.ToArray())) targetRecord.Data = rewritten;
+                    }
+                }
+                changed.Add(destination);
+            }
+        }
+
         private static void Edited(object sender, CommandEventArgs arguments)
         {
             Document document = sender as Document;
@@ -188,7 +274,9 @@ namespace Autostitch
             bool tracking = state.Tracking;
             state.Tracking = false;
             HashSet<ObjectId> changed = new HashSet<ObjectId>(state.Changed);
+            Dictionary<ObjectId, ObjectId> clones = new Dictionary<ObjectId, ObjectId>(state.Clones);
             state.Changed.Clear();
+            state.Clones.Clear();
             if ((!history && !tracking) || document != Application.DocumentManager.MdiActiveDocument) return;
             syncing = true;
             try
@@ -207,6 +295,7 @@ namespace Autostitch
                 if (changed.Count == 0) return;
                 using (Transaction transaction = document.Database.TransactionManager.StartTransaction())
                 {
+                    PreserveBlockLinks(transaction, clones, changed);
                     HashSet<ObjectId> candidates = new HashSet<ObjectId>();
                     HashSet<ObjectId> content = new HashSet<ObjectId>();
                     HashSet<ObjectId> visited = new HashSet<ObjectId>();

@@ -115,6 +115,11 @@ using Teigha.DatabaseServices;
 using Teigha.Runtime;
 [assembly: CommandClass(typeof(AutostitchEventFixture))]
 public static class AutostitchEventFixture {
+    [CommandMethod("ASTBLOCKCHECK", CommandFlags.NoUndoMarker | CommandFlags.NoHistory)]
+    public static void CheckBlock() {
+        using (ResultBuffer call = new ResultBuffer(new TypedValue(5005, "ast:event-block-check")))
+        using (ResultBuffer result = Bricscad.Global.Editor.Invoke(call)) { }
+    }
     [CommandMethod("ASTEVENTCONTENT")]
     public static void EditContent() {
         using (ResultBuffer call = new ResultBuffer(new TypedValue(5005, "ast:event-edit-content")))
@@ -149,7 +154,7 @@ public static class AutostitchEventFixture {
   Assert-EventGeometry 'MOVE' 1005 1065
   Invoke-EventCommand '_.U'
   Assert-EventGeometry 'MOVE Undo' 1000 1060
-  Invoke-EventCommand 'ASTENABLEEVENTSV2'
+  Invoke-EventCommand 'ASTENABLEEVENTSV3'
   Assert-EventGeometry 'Event bootstrap preserves Undo state' 1000 1060
   Invoke-EventCommand '_.REDO'
   Assert-EventGeometry 'MOVE Redo' 1005 1065
@@ -210,6 +215,36 @@ public static class AutostitchEventFixture {
   Invoke-EventLisp '(ast:event-track-layer-check)' 'track-layer-check'
   Invoke-EventCommand ("_.MOVE`n" + '(ssadd (car ast:event-track-guides) (ssadd (cadr ast:event-track-guides)))' + "`n`n_non`n" + $basePoint + "`n_non`n" + '(trans ''(5.0 0.0 0.0) 0 1)')
   Invoke-EventLisp '(ast:event-track-connected)' 'track-layer-connected'
+  Invoke-EventLisp ('(ast:event-cleanup)(setq ast:event-block-source-name "AST_BLOCK_SOURCE_' + $stitchId + '" ast:event-block-target-name "AST_BLOCK_TARGET_' + $stitchId + '")(ast:event-block-setup)') 'block-setup'
+  Invoke-EventCommand ("_.-BLOCK`nAST_BLOCK_SOURCE_$stitchId`n_non`n0,4000,0`n!ast:event-block-selection`n")
+  Invoke-EventCommand 'ASTBLOCKCHECK'
+  Invoke-EventCommand '_.U'
+  Invoke-EventCommand 'ASTBLOCKCHECK'
+  Invoke-EventCommand '_.REDO'
+  Invoke-EventCommand 'ASTBLOCKCHECK'
+  Invoke-EventLisp '(ast:event-block-target-selection)' 'block-target'
+  Invoke-EventCommand ("_.-BLOCK`nAST_BLOCK_TARGET_$stitchId`n_non`n100,4000,0`n!ast:event-block-selection`n")
+  Invoke-EventCommand 'ASTBLOCKCHECK'
+  Invoke-EventCommand '_.U'
+  Invoke-EventCommand 'ASTBLOCKCHECK'
+  Invoke-EventCommand '_.REDO'
+  Invoke-EventCommand 'ASTBLOCKCHECK'
+  Invoke-EventLisp '(ast:event-block-generate)' 'block-generate'
+  Assert-EventDocument
+  $stitchSavedPath = $stitchDocument.FullName
+  $stitchDocument.Save()
+  $stitchDocument.Close()
+  $stitchDocument = $stitchApp.Documents.Open($stitchSavedPath)
+  Wait-EventIdle
+  $reopen = @'
+(load "@ROOT@/AUTOSTITCH.lsp")
+(setq ast:*home* "@ROOT@")
+(ast:load-components)
+(load "@ROOT@/tests/autostitch-event-tests.lsp")
+(setq ast:event-report "@REPORT@" ast:event-handles "@HANDLES@")
+(ast:event-block-reopen)
+'@
+  Invoke-EventLisp ($reopen.Replace('@ROOT@', $rootLisp).Replace('@REPORT@', (ConvertTo-LispPath $stitchReport)).Replace('@HANDLES@', (ConvertTo-LispPath $stitchHandles))) 'block-reopen'
   $results = @(Get-Content -LiteralPath $stitchReport)
   if ($results -match '^FAIL ') { throw 'Native event qualification reported a failure.' }
   Write-Output "PASS Native event qualification completed. Report: $stitchReport"

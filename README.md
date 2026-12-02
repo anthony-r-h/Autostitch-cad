@@ -39,8 +39,11 @@ Edit the guide with normal CAD tools, then click **Generate stitches** again to 
 - **Stitch lean** chooses obverse or reverse slit lean. **Face** selects the front or back material face shown.
 - **Connect guides** joins guides at junctions into one stitch line.
 - **Move guides to dedicated layer** moves the selected stitch line's guides to `AUTOSTITCH_GUIDES`, created as a nonplotting layer. This is optional; guides remain linked and update on any layer. Undo restores their original layers.
+- **Remove guide** removes the selected guide's Autostitch settings, annotations and generated stitches, keeping its original geometry and layer. Disconnect connected guides and unlink matching copies first. Undo restores the guide and its stitches.
 - **Remove stitches** removes generated output while keeping guides, settings and connections. For connected guides, **Remove connected stitches** clears the whole set, including retained output awaiting regeneration. Undo restores the output; **Generate stitches** recreates it. Matched pieces keep their links, and removal affects only the selected stitch line.
 - **Match guide** transfers the source layout to a geometrically matching guide on another piece.
+
+Matched guides retain their links when each piece's guide and generated stitches are converted into a block with `BLOCK` or `-BLOCK`. Include the editing annotations in the block selection too. Undo/Redo restores the corresponding links. This preserves existing matches during conversion; links lost in older drawings must be matched again.
 
 Click **Generate stitches** after changing the layout.
 

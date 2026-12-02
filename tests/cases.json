@@ -7574,6 +7574,16 @@
       "expected": "Every indexed assertion passes; generated state and metadata remain consistent.",
       "checks": [
         {
+          "id": "DISPLAY-052",
+          "expected": "Round helper draws six half-millimetre circles at slit centres without thread",
+          "sourceSymbol": "ast:display-test-round"
+        },
+        {
+          "id": "DISPLAY-053",
+          "expected": "Switching back to French restores six slits and five thread segments",
+          "sourceSymbol": "ast:display-test-round"
+        },
+        {
           "id": "DISPLAY-001",
           "expected": "Adjusted straight line generates with visual aids",
           "sourceSymbol": "ast:display-tests"
@@ -7842,6 +7852,11 @@
       "expected": "Every indexed assertion passes; generated state and metadata remain consistent.",
       "checks": [
         {
+          "id": "UI-042",
+          "expected": "Hole dropdown saves Round while preserving the unsaved pitch draft",
+          "sourceSymbol": "ast:ui-test-matching"
+        },
+        {
           "id": "UI-RESIDUAL-001",
           "expected": "Three 2.75 mm gaps at 3 mm pitch have total residual -0.75 mm",
           "sourceSymbol": "ast:ui-test-residual"
@@ -7860,6 +7875,11 @@
           "id": "UI-RESIDUAL-004",
           "expected": "Residual uses each gap's pitch and fitted corner steps, excluding junction distances",
           "sourceSymbol": "ast:ui-test-residual"
+        },
+        {
+          "id": "UI-REMOVE-GUIDE-001",
+          "expected": "Remove guide clears palette selection and annotations without recreating registration",
+          "sourceSymbol": "ast:ui-test-remove-guide"
         },
         {
           "id": "UI-REMOVE-001",
@@ -8120,9 +8140,41 @@
       "runner": "events",
       "svg": false,
       "setup": "Disposable saved drawing under output/native. Never run against a pattern drawing.",
-      "recipe": "Create two source/helper pairs; use native MOVE, STRETCH and ERASE with Undo/Redo; inject callback failure and compare saved records and geometry. Instrument reads and marker updates with 1,000 unrelated lines, connected and independent stitched guides; edit block content and move guides to the optional layer with Undo/Redo.",
+      "recipe": "Create two source/helper pairs; use native MOVE, STRETCH and ERASE with Undo/Redo; inject callback failure and compare saved records and geometry. Instrument reads and marker updates with 1,000 unrelated lines, connected and independent stitched guides; edit block content and move guides to the optional layer with Undo/Redo. Convert matched pieces into separate blocks, check reciprocal references through Undo/Redo, regenerate and save/reopen.",
       "expected": "Every indexed assertion passes; generated state and metadata remain consistent.",
       "checks": [
+          {
+            "id": "EVENT-BLOCK-005",
+            "expected": "Separate-block matching and IDs survive save and reopen",
+            "sourceSymbol": "ast:event-block-reopen"
+          },
+          {
+            "id": "EVENT-BLOCK-006",
+            "expected": "Reopened block family regenerates both pieces from source inputs",
+            "sourceSymbol": "ast:event-block-reopen"
+          },
+          {
+            "id": "EVENT-BLOCK-001",
+            "labelExpression": true,
+            "expected": "Source and target block creation, Undo and Redo preserve the expected original or nested guides",
+            "sourceSymbol": "ast:event-block-check"
+          },
+          {
+            "id": "EVENT-BLOCK-002",
+            "labelExpression": true,
+            "expected": "Source and target block creation, Undo and Redo preserve reciprocal matching and stitch IDs",
+            "sourceSymbol": "ast:event-block-check"
+          },
+          {
+            "id": "EVENT-BLOCK-003",
+            "expected": "Updating a source in a separate block regenerates its matched target in its own definition",
+            "sourceSymbol": "ast:event-block-generate"
+          },
+          {
+            "id": "EVENT-BLOCK-004",
+            "expected": "An independent partial copy does not acquire the block family's matching links",
+            "sourceSymbol": "ast:event-block-generate"
+          },
         {
           "id": "EVENT-001",
           "expected": "Palette input save returns through internal Undo commands with the interpreter alive",
@@ -8427,6 +8479,59 @@
           "title": "Guide layer Redo restores both dedicated layers",
           "action": "Guide layer Redo restores both dedicated layers",
           "expected": "Guide layer Redo restores both dedicated layers"
+        }
+      ]
+    },
+    {
+      "id": "REMOVEGUIDE",
+      "title": "Remove guide registration",
+      "source": "tests/autostitch-connected-tests.lsp",
+      "entrypoint": "ast:cad-remove-guide-tests",
+      "runner": "suite",
+      "svg": false,
+      "setup": "Disposable drawing with CAD, marker and matching modules loaded.",
+      "recipe": "Remove standalone guides with and without output; undo, redo, inject failure, lock annotations and reject linked guides.",
+      "expected": "Original geometry and unrelated metadata survive; annotations and owned stitches are removed atomically.",
+      "checks": [
+        {
+          "id": "REMOVEGUIDE-001",
+          "expected": "Remove guide preserves geometry, other metadata and static copies while clearing stitches and annotations",
+          "sourceSymbol": "ast:cad-remove-guide-tests"
+        },
+        {
+          "id": "REMOVEGUIDE-002",
+          "expected": "Undo restores the guide, stitches and annotations",
+          "sourceSymbol": "ast:cad-remove-guide-tests"
+        },
+        {
+          "id": "REMOVEGUIDE-003",
+          "expected": "Redo returns the guide to plain geometry",
+          "sourceSymbol": "ast:cad-remove-guide-tests"
+        },
+        {
+          "id": "REMOVEGUIDE-004",
+          "expected": "Failed guide removal restores metadata, stitches and annotations atomically",
+          "sourceSymbol": "ast:cad-remove-guide-tests"
+        },
+        {
+          "id": "REMOVEGUIDE-005",
+          "expected": "Locked annotations prevent guide removal without partial changes",
+          "sourceSymbol": "ast:cad-remove-guide-tests"
+        },
+        {
+          "id": "REMOVEGUIDE-006",
+          "expected": "Connected guides require disconnection before guide removal",
+          "sourceSymbol": "ast:cad-remove-guide-tests"
+        },
+        {
+          "id": "REMOVEGUIDE-007",
+          "expected": "Matched sources and copies require unlinking before guide removal",
+          "sourceSymbol": "ast:cad-remove-guide-tests"
+        },
+        {
+          "id": "REMOVEGUIDE-008",
+          "expected": "An unlinked guide can be removed without generated stitches",
+          "sourceSymbol": "ast:cad-remove-guide-tests"
         }
       ]
     },
